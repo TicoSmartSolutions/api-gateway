@@ -10,7 +10,7 @@ Arquitetura **planejada**: o repositório ainda está vazio. A visão global est
 
 Faz:
 
-- **Rate limit** por IP, com o contador no Redis.
+- **Rate limit** por IP, com o contador no Redis. Futuramente iremos colocar rate limit por usuário tb.
 - **Validação básica** do pedido (formato, tamanho e campos obrigatórios), antes de chegar às APIs.
 - Cria o **`trace_id`** (código que acompanha o pedido em todos os serviços) e o repassa no cabeçalho `traceparent` (padrão W3C). Também devolve o `trace_id` na resposta, para o app mostrar em caso de erro.
 - **Roteia** os pedidos para a API dona.
