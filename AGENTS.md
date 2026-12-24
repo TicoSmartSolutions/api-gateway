@@ -4,7 +4,22 @@
 
 Porta única de entrada das APIs. Todo pedido do site e dos webhooks dos gateways de pagamento passa por aqui. O `api-gateway` cuida da segurança de entrada (rate limit e validação) e não tem regra de negócio.
 
-Arquitetura **planejada**: o repositório ainda está vazio. A visão global está no [AGENTS.md do mcp](https://github.com/TicoSmartSolutions/mcp/blob/main/AGENTS.md).
+Python (FastAPI). A visão global está no [AGENTS.md do mcp](https://github.com/TicoSmartSolutions/mcp/blob/main/AGENTS.md). Como rodar, variáveis e exemplos: [README.md](README.md).
+
+## Estrutura
+
+| Arquivo | Papel |
+|---|---|
+| `app/main.py` | `create_app`: monta a cadeia de middlewares, o router e, no `lifespan`, o cliente HTTP (`build_http_client`, que propaga o `traceparent`) e os serviços. |
+| `app/settings.py` | Variáveis de ambiente validadas (`REDIS_URL`, `DEBTS_SEARCH_URL`, `PAYMENTS_URL`, `CHECKOUT_URL`, `FRONTEND_ORIGIN`, limites de rate limit). |
+| `app/endpoints.py` | **Única lista das rotas públicas** (`PUBLIC_ENDPOINTS`): método, caminho, campos obrigatórios e `Idempotency-Key`. Lida pelos middlewares e pelo router. |
+| `app/routes.py` | `APIRouter` com uma rota por `PUBLIC_ENDPOINTS` (sem prefixo aberto: `/internal/*` e o que não está na lista dão 404). Rotas de consulta usam o Aggregator; as demais, o Proxy. |
+| `app/proxy.py` | Tabela `DESTINATIONS` (chave = `Endpoint.name` → API dona, caminho e timeout) e `ProxyService`. |
+| `app/aggregator.py` | `ConsultaAggregator`: consulta + simulação. |
+| `app/errors.py` | Formato padrão de erro, `ErrorCode` e handlers. |
+| `app/middlewares/` | Trace → log de acesso → CORS → fronteira de erro → rate limit → validação. |
+
+Rota nova = uma entrada em `PUBLIC_ENDPOINTS` e uma em `DESTINATIONS` (o gateway não sobe se as duas listas divergirem). Cabeçalhos repassados à API dona: `Content-Type`, `Accept`, `Idempotency-Key`, `X-Signature`, `X-Timestamp`, mais o `traceparent` do pedido atual. `Cookie`, `Authorization` e `X-Forwarded-For` nunca são repassados, nem a query string.
 
 ## Responsabilidades
 
@@ -29,9 +44,33 @@ Não faz:
 
 | Rota | Destino |
 |---|---|
-| Consulta de débitos e status do protocolo | `debts-search-api` e, quando há resultado, `payments-api` para a simulação |
-| Simulação, gateway do cartão, pedido, pagamento e status do pedido | `payments-api` |
-| Webhooks dos gateways | `payment-strategies` (deploy `checkout`) |
+| `POST /api/v1/consultas` e `GET /api/v1/consultas/{protocolo}` | `debts-search-api` e, quando há resultado (200), `payments-api` para a simulação |
+| `GET /api/v1/consultas/{protocolo}/pagamentos`, `GET /api/v1/pagamentos/gateway-cartao`, `POST /api/v1/pedidos`, `POST /api/v1/pedidos/{id}/pagamentos`, `GET /api/v1/pedidos/{id}` | `payments-api` |
+| `POST /webhooks/{gateway}` | `payment-strategies` (deploy `checkout`), com o corpo bruto e os cabeçalhos `X-Signature` e `X-Timestamp` |
+| `/internal/*` e qualquer outra rota | 404, nunca roteadas |
+
+### Regras da junção (RF-1, RF-2)
+
+- Consulta 200: devolve o corpo da `debts-search-api` mais `pagamentos`, que é o `{opcoes}` da `payments-api`. Nada é calculado nem inventado.
+- Consulta 202 (em andamento) ou erro: repassado como veio, sem chamar a simulação.
+- Só a simulação falha (fora, lenta, 409, corpo inválido): 200 com `pagamentos: null`; o app tenta de novo pelo `GET`. O motivo vai para o log (`payment_simulation_unavailable`).
+- **Dinheiro sem perda de precisão:** os corpos nunca viram `float`. Respostas 2xx passam byte a byte e `pagamentos` é acrescentado como texto JSON, então o número chega como a API dona escreveu.
+- **Erros das APIs donas** passam com o mesmo status e corpo; o `trace_id` é sempre o do pedido atual. Corpo fora do padrão vira erro padrão (4xx mantém o status, 5xx vira 502). `Retry-After` é repassado.
+- **API fora ou com circuito aberto:** 502 `SERVICO_INDISPONIVEL`. **Lenta:** 504 `SERVICO_LENTO`. Ambos com `trace_id` e, quando conhecido, `protocolo`. Resposta 2xx da consulta sem `protocolo`: 502 `RESPOSTA_INVALIDA`.
+
+### Resiliência e timeouts (RNF-7)
+
+Cada chamada passa por `with_logging` → `with_circuit_breaker` (um por API, 3 falhas seguidas abrem por 30 s; só falha de rede e timeout contam, resposta HTTP não) → `with_timeout`. **Sem retry**: `POST` nunca é repetido pelo gateway (o cliente repete com a mesma `Idempotency-Key`) e o orçamento de 20 s do navegador não comporta uma segunda tentativa de leitura.
+
+| Chamada | Timeout |
+|---|---|
+| Consulta (`debts-search-api`, long polling de 5 s) | 10 s |
+| Simulação dentro da junção | 5 s (total da junção ≤ 15 s) |
+| Leituras da `payments-api` | 10 s |
+| `POST /pedidos` e `/pedidos/{id}/pagamentos` (a `payments-api` espera o `checkout` por ~15 s) | 18 s |
+| Webhooks | 10 s |
+
+O frontend aborta em 20 s, então todo timeout do gateway é menor que isso e maior que o de quem ele chama.
 
 ## Dados
 
@@ -44,12 +83,14 @@ Não faz:
 | Problema | Padrão |
 |---|---|
 | Rate limit, validação e `trace_id` aplicados em sequência antes de rotear | **Chain of Responsibility** (middlewares) |
-| Rotear cada pedido para a API dona | **Proxy** |
-| Juntar consulta e simulação numa resposta só | **Aggregator** |
+| Rotear cada pedido para a API dona | **Proxy** com tabela de rotas (`DESTINATIONS`): rotas como dados, sem classe por rota |
+| Juntar consulta e simulação numa resposta só | **Aggregator** (`ConsultaAggregator`) |
+| Timeout, circuit breaker e log em toda chamada às APIs | **Decorator** (biblioteca comum) |
 
 ## Observabilidade
 
-- Log de acesso com `trace_id`, rota, status e tempo de resposta. O corpo do pedido não vai para o log (dados pessoais e de cartão).
+- Log de acesso com `trace_id`, rota (como modelo, sem ids), status e tempo de resposta. O corpo do pedido não vai para o log (dados pessoais e de cartão).
+- Log de cada chamada às APIs donas (`operation=gateway.<endpoint>`, resultado, duração e tipo do erro, sem corpo nem mensagem).
 - Métricas por rota (volume, taxa de erro, tempo de resposta e pedidos bloqueados pelo rate limit) ficam para depois (ver [Melhorias futuras](https://github.com/TicoSmartSolutions/mcp/blob/main/README.md#melhorias-futuras)).
 
 ## A validar

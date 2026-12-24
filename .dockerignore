@@ -1,0 +1,17 @@
+.git
+.github
+.venv
+.env
+.env.*
+.playwright-mcp
+.ruff_cache
+.pytest_cache
+__pycache__
+*.py[cod]
+*.egg-info
+build
+dist
+tests
+*.md
+Dockerfile
+.dockerignore
