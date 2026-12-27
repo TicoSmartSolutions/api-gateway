@@ -52,7 +52,7 @@ Não faz:
 ### Regras da junção (RF-1, RF-2)
 
 - Consulta 200: devolve o corpo da `debts-search-api` mais `pagamentos`, que é o `{opcoes}` da `payments-api`. Nada é calculado nem inventado.
-- Consulta 202 (em andamento) ou erro: repassado como veio, sem chamar a simulação.
+- Consulta 202 (em andamento) ou erro: repassado como veio, sem chamar a simulação. O 202 traz `protocolo` e `mensagem` (texto da `debts-search-api`), e o gateway não altera nenhum dos dois.
 - Só a simulação falha (fora, lenta, 409, corpo inválido): 200 com `pagamentos: null`; o app tenta de novo pelo `GET`. O motivo vai para o log (`payment_simulation_unavailable`).
 - **Dinheiro sem perda de precisão:** os corpos nunca viram `float`. Respostas 2xx passam byte a byte e `pagamentos` é acrescentado como texto JSON, então o número chega como a API dona escreveu.
 - **Erros das APIs donas** passam com o mesmo status e corpo; o `trace_id` é sempre o do pedido atual. Corpo fora do padrão vira erro padrão (4xx mantém o status, 5xx vira 502). `Retry-After` é repassado.
@@ -64,7 +64,7 @@ Cada chamada passa por `with_logging` → `with_circuit_breaker` (um por API, 3 
 
 | Chamada | Timeout |
 |---|---|
-| Consulta (`debts-search-api`, long polling de 5 s) | 10 s |
+| Consulta (`debts-search-api`, responde na hora) | 10 s |
 | Simulação dentro da junção | 5 s (total da junção ≤ 15 s) |
 | Leituras da `payments-api` | 10 s |
 | `POST /pedidos` e `/pedidos/{id}/pagamentos` (a `payments-api` espera o `checkout` por ~15 s) | 18 s |

@@ -42,7 +42,7 @@ Valor inválido impede a subida do serviço.
 
 | Rota | Destino | Resposta |
 |---|---|---|
-| `POST /api/v1/consultas` | `debts-search-api` + `payments-api` | 200 `{protocolo, placa, debitos, resumo, pagamentos}`; 202 `{protocolo}`; 400; 429; 502 |
+| `POST /api/v1/consultas` | `debts-search-api` + `payments-api` | 200 `{protocolo, placa, debitos, resumo, pagamentos}`; 202 `{protocolo, mensagem}`; 400; 429; 502 |
 | `GET /api/v1/consultas/{protocolo}` | `debts-search-api` + `payments-api` | igual; 404 |
 | `GET /api/v1/consultas/{protocolo}/pagamentos` | `payments-api` | 200 `{opcoes}`; 404; 409 |
 | `GET /api/v1/pagamentos/gateway-cartao` | `payments-api` | 200 `{gateway}` |
@@ -64,7 +64,7 @@ Qualquer outra rota, inclusive `/internal/*`, responde 404. Todo erro segue o fo
 
 ### Junção da consulta e da simulação
 
-Com a consulta pronta (200), o gateway pede as opções à `payments-api` e devolve tudo junto em `pagamentos`. Se só a simulação falhar, a resposta é 200 com `pagamentos: null`, e o app tenta de novo por `GET /api/v1/consultas/{protocolo}`. Em andamento, a resposta é 202 só com o `protocolo`. Os valores em dinheiro passam exatamente como as APIs donas escreveram (sem conversão para `float`).
+Com a consulta pronta (200), o gateway pede as opções à `payments-api` e devolve tudo junto em `pagamentos`. Se só a simulação falhar, a resposta é 200 com `pagamentos: null`, e o app tenta de novo por `GET /api/v1/consultas/{protocolo}`. Em andamento, a resposta é 202 com `protocolo` e `mensagem`, repassados sem mudança. Os valores em dinheiro passam exatamente como as APIs donas escreveram (sem conversão para `float`).
 
 ### Erros de upstream e timeouts
 

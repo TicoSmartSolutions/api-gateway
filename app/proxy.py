@@ -9,7 +9,7 @@ timeout budget of the browser (20 s) leaves no room for a second attempt of a re
 
 Timeout budget (the caller must wait longer than the callee, RNF-7): the browser aborts at 20 s;
 order writes take up to 18 s because ``payments-api`` calls ``checkout`` for about 15 s; reads
-take up to 10 s (the consultation long polling is 5 s). The aggregation (``app/aggregator.py``)
+take up to 10 s (the consultation answers immediately). The aggregation (``app/aggregator.py``)
 adds a shorter simulation call so the whole request stays below 20 s.
 
 Responses are forwarded as the raw upstream bytes, so money values reach the client exactly as the
