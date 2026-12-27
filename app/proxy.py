@@ -37,9 +37,13 @@ from vehicle_debts_common.resilience import (
     with_logging,
     with_timeout,
 )
-from vehicle_debts_common.tracing import current_trace_context, new_trace_context
+from vehicle_debts_common.tracing import (
+    current_trace_context,
+    join_from_response,
+    new_trace_context,
+)
 
-from app.endpoints import PUBLIC_ENDPOINTS, Endpoint
+from app.endpoints import PROTOCOL_PARAMETER, PUBLIC_ENDPOINTS, Endpoint
 from app.errors import ApiError, ErrorCode, build_error_response
 
 READ_TIMEOUT_SECONDS: Final = 10.0
@@ -58,7 +62,6 @@ FORWARDED_REQUEST_HEADERS: Final = (
 )
 FORWARDED_RESPONSE_HEADERS: Final = ("content-type", "retry-after")
 RETRY_AFTER_HEADER: Final = "retry-after"
-PROTOCOL_PARAMETER: Final = "protocolo"
 
 _UNAVAILABLE_MESSAGE = "O serviço está indisponível no momento. Tente novamente em instantes."
 _TIMEOUT_MESSAGE = "O serviço demorou para responder. Tente novamente em instantes."
@@ -368,7 +371,13 @@ class ProxyService:
         return f"{self._base_urls[destination.upstream]}{path}"
 
     async def _send(self, method: str, url: str, outgoing: OutgoingRequest) -> UpstreamResponse:
-        """Sends one request; the body goes out exactly as received."""
+        """Sends one request; the body goes out exactly as received.
+
+        Whatever the status, the gateway then joins the journey the owner API tells in its
+        ``X-Trace-Id`` and ``X-Protocol-Id`` (they are read here, before ``pick_headers`` drops
+        them, and never reach the client). It runs inside the logging decorator, so the call log
+        and everything after it already carry the journey ``trace_id``.
+        """
 
         response = await self._client.request(
             method,
@@ -376,6 +385,7 @@ class ProxyService:
             content=outgoing.body or None,
             headers=dict(outgoing.headers),
         )
+        join_from_response(response.headers)
 
         return UpstreamResponse(
             status_code=response.status_code,

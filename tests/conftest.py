@@ -1,6 +1,7 @@
 """Fixtures shared by the gateway tests: settings, fake Redis, scripted upstreams and the app."""
 
-from collections.abc import AsyncIterator, Callable
+import logging
+from collections.abc import AsyncIterator, Callable, Iterator
 
 import httpx
 import pytest
@@ -10,7 +11,7 @@ from fakeredis import FakeServer
 from fakeredis.aioredis import FakeRedis
 from fastapi import FastAPI
 
-from tests.support import UpstreamStub, gateway_client
+from tests.support import LogCollector, UpstreamStub, gateway_client
 
 type AppFactory = Callable[[Settings | None], FastAPI]
 
@@ -41,6 +42,20 @@ def upstream() -> UpstreamStub:
     """The scripted upstream APIs."""
 
     return UpstreamStub()
+
+
+@pytest.fixture
+def log_lines() -> Iterator[LogCollector]:
+    """Collects the gateway log lines (DEBUG and up) with the context of each one."""
+
+    collector = LogCollector()
+    gateway_logger = logging.getLogger("api_gateway")
+    previous_level = gateway_logger.level
+    gateway_logger.setLevel(logging.DEBUG)
+    gateway_logger.addHandler(collector)
+    yield collector
+    gateway_logger.removeHandler(collector)
+    gateway_logger.setLevel(previous_level)
 
 
 @pytest.fixture

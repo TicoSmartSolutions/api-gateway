@@ -59,7 +59,7 @@ RETRY_AFTER_SECONDS: Final = "17"
 async def proxy(upstream: UpstreamStub) -> AsyncIterator[ProxyService]:
     """Proxy with default breakers, talking to the scripted upstreams."""
 
-    client = build_http_client(transport=upstream.transport)
+    client = build_http_client(transport=upstream.transport, propagate_protocol=True)
     yield ProxyService(client, BASE_URLS)
     await client.aclose()
 
@@ -579,7 +579,7 @@ async def test_cabecalho_que_nao_pode_ser_enviado_nao_conta_para_abrir_o_circuit
 
     # Arrange
     breaker = _new_breaker("gateway.debts-search")
-    client = build_http_client(transport=upstream.transport)
+    client = build_http_client(transport=upstream.transport, propagate_protocol=True)
     breakers = {u: _new_breaker(str(u)) for u in Upstream} | {Upstream.DEBTS_SEARCH: breaker}
     service = ProxyService(client, BASE_URLS, breakers=breakers)
     upstream.respond("POST", CONSULTA_PATH, 200, "{}")

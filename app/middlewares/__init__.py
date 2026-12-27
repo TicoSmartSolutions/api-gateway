@@ -2,10 +2,12 @@
 
 Outermost to innermost::
 
-    Trace -> AccessLog -> CORS -> ErrorBoundary -> RateLimit -> Validation -> routes
+    Trace -> AccessLog -> CORS -> ErrorBoundary -> RateLimit -> Validation -> Journey -> routes
 
 * ``Trace`` first, so every step (and every error) has a ``trace_id``.
-* ``AccessLog`` outside the rest, so it logs rejected requests and their final status.
+* ``AccessLog`` outside the rest: it logs ``request_received`` before anything else runs (so before
+  the logs of the APIs the gateway calls), also for requests rejected by the next steps, and then
+  ``request_completed`` with the final status.
 * ``CORS`` outside the steps that can reject, so 400/429/500 responses are readable by the browser
   (it exposes ``X-Trace-Id`` and ``Retry-After``). Preflight requests are answered here and are
   not rate limited.
@@ -13,6 +15,7 @@ Outermost to innermost::
   the standard error body.
 * ``RateLimit`` before ``Validation``: cheap rejection first, and abusive clients never make the
   gateway parse their bodies.
+* ``Journey`` after ``Validation``: binds to the logs only a protocol that was already validated.
 
 Adding a step is one entry in ``build_middleware_chain``.
 """
@@ -23,6 +26,7 @@ from starlette.middleware.cors import CORSMiddleware
 from app.endpoints import EndpointCatalog
 from app.errors import ErrorBoundaryMiddleware
 from app.middlewares.access_log import AccessLogMiddleware
+from app.middlewares.journey import JourneyMiddleware
 from app.middlewares.rate_limit import RateLimitCounter, RateLimitMiddleware
 from app.middlewares.trace import trace_middleware
 from app.middlewares.validation import ValidationMiddleware
@@ -68,4 +72,5 @@ def build_middleware_chain(
             webhook_limit_per_minute=settings.webhook_rate_limit_per_minute,
         ),
         Middleware(ValidationMiddleware, catalog=endpoints),
+        Middleware(JourneyMiddleware, catalog=endpoints),
     ]

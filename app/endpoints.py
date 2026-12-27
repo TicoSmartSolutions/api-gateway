@@ -5,7 +5,9 @@ API. There is no open prefix: a request that matches no endpoint is answered wit
 middlewares (validation, access log) read this catalog; the proxy routes (T-24) are built from the
 same ``name`` and ``template`` so the two never drift apart. Templates use the FastAPI syntax.
 
-Adding an endpoint is one entry here (open/closed): no middleware changes.
+Adding an endpoint is one entry here (open/closed): no middleware changes. The catalog also says
+where the protocol of a request is read from (``protocol_source``), so the journey step binds it to
+the logs without any code per route.
 """
 
 import re
@@ -19,6 +21,8 @@ UUID_V4_PATTERN: Final = re.compile(
 )
 SLUG_PATTERN: Final = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
 WEBHOOK_PREFIX: Final = "/webhooks/"
+# Name of the protocol, both as path parameter and as body field.
+PROTOCOL_PARAMETER: Final = "protocolo"
 _TEMPLATE_PARAMETER: Final = re.compile(r"\{(\w+)\}")
 
 
@@ -32,9 +36,16 @@ class ValueKind(StrEnum):
     SLUG = "slug"
 
 
+class ProtocolSource(StrEnum):
+    """Where the protocol of a request is found (the journey step reads it from there)."""
+
+    PATH = "path"
+    BODY = "body"
+
+
 # Kind of every path parameter used in a template. A new parameter must be declared here.
 PATH_PARAMETER_KINDS: Final[dict[str, ValueKind]] = {
-    "protocolo": ValueKind.UUID,
+    PROTOCOL_PARAMETER: ValueKind.UUID,
     "pedido_id": ValueKind.UUID,
     "gateway": ValueKind.SLUG,
 }
@@ -60,6 +71,8 @@ class Endpoint:
         body: Required JSON fields; ``None`` means the body is not inspected (webhooks keep
             the raw bytes, GETs have no body).
         requires_idempotency_key: Whether ``Idempotency-Key`` (a UUID) is mandatory.
+        protocol_source: Where the request carries the protocol; ``None`` when it does not (the
+            gateway then learns the journey from the answer of the owner API).
     """
 
     name: str
@@ -67,6 +80,7 @@ class Endpoint:
     template: str
     body: tuple[BodyField, ...] | None = None
     requires_idempotency_key: bool = False
+    protocol_source: ProtocolSource | None = None
 
     @property
     def is_webhook(self) -> bool:
@@ -90,11 +104,17 @@ PUBLIC_ENDPOINTS: Final[tuple[Endpoint, ...]] = (
         template="/api/v1/consultas",
         body=(BodyField("placa", ValueKind.PLATE),),
     ),
-    Endpoint(name="consulta.get", method="GET", template="/api/v1/consultas/{protocolo}"),
+    Endpoint(
+        name="consulta.get",
+        method="GET",
+        template="/api/v1/consultas/{protocolo}",
+        protocol_source=ProtocolSource.PATH,
+    ),
     Endpoint(
         name="consulta.payment_options",
         method="GET",
         template="/api/v1/consultas/{protocolo}/pagamentos",
+        protocol_source=ProtocolSource.PATH,
     ),
     Endpoint(
         name="pagamento.card_gateway", method="GET", template="/api/v1/pagamentos/gateway-cartao"
@@ -104,8 +124,9 @@ PUBLIC_ENDPOINTS: Final[tuple[Endpoint, ...]] = (
         method="POST",
         template="/api/v1/pedidos",
         requires_idempotency_key=True,
+        protocol_source=ProtocolSource.BODY,
         body=(
-            BodyField("protocolo", ValueKind.UUID),
+            BodyField(PROTOCOL_PARAMETER, ValueKind.UUID),
             BodyField("opcao", ValueKind.STRING),
             BodyField("pagamento", ValueKind.OBJECT, (BodyField("forma", ValueKind.STRING),)),
         ),

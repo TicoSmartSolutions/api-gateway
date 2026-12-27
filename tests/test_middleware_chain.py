@@ -14,6 +14,7 @@ from app.middlewares import (
     build_middleware_chain,
 )
 from app.middlewares.access_log import AccessLogMiddleware
+from app.middlewares.journey import JourneyMiddleware
 from app.middlewares.rate_limit import RateLimitMiddleware, RedisFixedWindowCounter
 from app.middlewares.validation import ValidationMiddleware
 from app.settings import Settings
@@ -35,11 +36,12 @@ def _preflight_headers(origin: str, method: str = "POST") -> dict[str, str]:
     }
 
 
-def test_cadeia_aplica_rastreio_registro_cors_erros_limite_e_validacao_nessa_ordem(
+def test_cadeia_aplica_rastreio_registro_cors_erros_limite_validacao_e_jornada_nessa_ordem(
     settings: Settings, redis: FakeRedis
 ) -> None:
-    """Os pedidos passam por rastreio, registro, CORS, tratamento de erro, limite e validação,
-    nessa ordem."""
+    """Os pedidos passam por rastreio, registro, CORS, tratamento de erro, limite, validação e
+    jornada, nessa ordem: o registro de chegada vem antes de tudo e o protocolo só é ligado ao
+    log depois de validado."""
 
     # Arrange
     counter = RedisFixedWindowCounter(redis)
@@ -55,6 +57,7 @@ def test_cadeia_aplica_rastreio_registro_cors_erros_limite_e_validacao_nessa_ord
         ErrorBoundaryMiddleware,
         RateLimitMiddleware,
         ValidationMiddleware,
+        JourneyMiddleware,
     ]
 
 
@@ -75,6 +78,7 @@ def test_cadeia_usa_os_limites_das_configuracoes_e_o_catalogo_informado(
     by_class = {m.cls: m.kwargs for m in chain}
     assert by_class[AccessLogMiddleware]["catalog"] is catalog
     assert by_class[ValidationMiddleware]["catalog"] is catalog
+    assert by_class[JourneyMiddleware]["catalog"] is catalog
     assert by_class[RateLimitMiddleware]["counter"] is counter
     assert by_class[RateLimitMiddleware]["api_limit_per_minute"] == settings.rate_limit_per_minute
     assert (
@@ -97,8 +101,8 @@ def test_cadeia_monta_um_catalogo_padrao_quando_nenhum_e_informado(
 
     # Assert
     catalogs = [m.kwargs["catalog"] for m in chain if "catalog" in m.kwargs]
-    assert len(catalogs) == 2
-    assert catalogs[0] is catalogs[1]
+    assert len(catalogs) == 3
+    assert catalogs[0] is catalogs[1] is catalogs[2]
     assert isinstance(catalogs[0], EndpointCatalog)
 
 

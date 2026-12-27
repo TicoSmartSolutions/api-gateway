@@ -6,6 +6,7 @@ from app.endpoints import (
     BodyField,
     Endpoint,
     EndpointCatalog,
+    ProtocolSource,
     ValueKind,
 )
 
@@ -94,6 +95,26 @@ def test_apenas_as_rotas_de_webhook_sao_identificadas_como_webhook() -> None:
     # Assert
     assert webhook_names == {"webhook.receive"}
     assert "pedido.create" in other_names
+
+
+def test_catalogo_diz_onde_cada_rota_traz_o_protocolo() -> None:
+    """O catálogo declara onde o protocolo está: no endereço das consultas e no corpo do pedido.
+    As demais rotas não o trazem e aprendem a jornada pela resposta da API dona."""
+
+    # Arrange / Act
+    sources = {endpoint.name: endpoint.protocol_source for endpoint in PUBLIC_ENDPOINTS}
+
+    # Assert
+    assert sources == {
+        "consulta.create": None,
+        "consulta.get": ProtocolSource.PATH,
+        "consulta.payment_options": ProtocolSource.PATH,
+        "pagamento.card_gateway": None,
+        "pedido.create": ProtocolSource.BODY,
+        "pedido.pay": None,
+        "pedido.get": None,
+        "webhook.receive": None,
+    }
 
 
 def test_catalogo_pode_ser_montado_com_uma_lista_propria_de_rotas() -> None:

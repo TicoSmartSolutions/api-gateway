@@ -13,6 +13,9 @@ as raw JSON text, so ``1800.00`` reaches the client exactly as the owner API wro
 
 Timeouts: the consultation uses the timeout of its destination (10 s) and the simulation is
 capped at 5 s, so the whole request stays below the 20 s of the browser.
+
+Journey: the proxy joins the journey (``trace_id`` and protocol) from the answer of every call, so
+the simulation already goes out, and is logged, under the journey of the consultation.
 """
 
 import json
@@ -22,8 +25,9 @@ from typing import Any, Final
 
 from starlette.responses import Response
 
+from app.endpoints import PROTOCOL_PARAMETER
 from app.errors import ApiError, ErrorCode
-from app.proxy import PROTOCOL_PARAMETER, OutgoingRequest, ProxyService
+from app.proxy import OutgoingRequest, ProxyService
 
 CONSULTA_ENDPOINTS: Final = frozenset({"consulta.create", "consulta.get"})
 SIMULATION_ENDPOINT: Final = "consulta.payment_options"
@@ -63,7 +67,7 @@ class ConsultaAggregator:
             ApiError: 502/504 if the consultation API fails (a failing simulation never raises).
         """
 
-        consulta = await self._proxy.call(endpoint_name, outgoing)
+        consulta = await self._proxy.call(endpoint_name, outgoing)  # Joins the journey (proxy).
         if consulta.status_code != HTTPStatus.OK:
             return consulta.to_response(outgoing.path_params.get(PROTOCOL_PARAMETER))
 
@@ -82,26 +86,28 @@ class ConsultaAggregator:
                 SIMULATION_ENDPOINT, outgoing, timeout_seconds=self._simulation_timeout_seconds
             )
         except ApiError as error:
-            _log_simulation_failure(protocolo, f"upstream_{error.status_code}")
+            _log_simulation_failure(f"upstream_{error.status_code}")
             return None
 
         if simulation.status_code != HTTPStatus.OK:
-            _log_simulation_failure(protocolo, f"status_{simulation.status_code}")
+            _log_simulation_failure(f"status_{simulation.status_code}")
             return None
 
         if not _is_simulation(simulation.body):
-            _log_simulation_failure(protocolo, "invalid_body")
+            _log_simulation_failure("invalid_body")
             return None
 
         return simulation.body.strip()
 
 
-def _log_simulation_failure(protocolo: str, reason: str) -> None:
-    """Logs that the consultation goes out without options (the app retries with the GET)."""
+def _log_simulation_failure(reason: str) -> None:
+    """Logs that the consultation goes out without options (the app retries with the GET).
 
-    _logger.warning(
-        "payment_simulation_unavailable", extra={"protocol_id": protocolo, "reason": reason}
-    )
+    The protocol is not an argument: it is in the log context (bound from the request or from the
+    answer of the consultation API), so no identifier is written by hand.
+    """
+
+    _logger.warning("payment_simulation_unavailable", extra={"reason": reason})
 
 
 def _read_protocol(body: bytes) -> str:

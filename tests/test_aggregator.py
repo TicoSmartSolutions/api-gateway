@@ -23,9 +23,11 @@ from vehicle_debts_common.tracing import new_trace_context, use_trace_context
 
 from tests.support import (
     CONSULTA_BODY,
+    JOURNEY_HEADERS,
     PROTOCOL_ID,
     SIMULATION_BODY,
     STANDARD_ERROR_BODY,
+    LogCollector,
     UpstreamStub,
 )
 
@@ -48,7 +50,7 @@ GET_OUTGOING: Final = OutgoingRequest(path_params={"protocolo": PROTOCOL_ID})
 async def proxy(upstream: UpstreamStub) -> AsyncIterator[ProxyService]:
     """Proxy wired to the scripted upstreams."""
 
-    client = build_http_client(transport=upstream.transport)
+    client = build_http_client(transport=upstream.transport, propagate_protocol=True)
     yield ProxyService(client, BASE_URLS)
     await client.aclose()
 
@@ -286,30 +288,30 @@ async def test_consulta_200_sem_protocolo_valido_vira_resposta_invalida(
 async def test_simulacao_fora_do_ar_ou_lenta_nao_derruba_a_consulta(
     aggregator: ConsultaAggregator,
     upstream: UpstreamStub,
-    caplog: pytest.LogCaptureFixture,
+    log_lines: LogCollector,
     scripted: Exception,
     reason: str,
 ) -> None:
     """Se a simulação estiver fora do ar ou lenta, a consulta responde mesmo assim, sem as opções.
-    Se a simulação estiver fora do ar ou lenta, a consulta responde mesmo assim, sem as opções."""
+    O aviso leva o protocolo pelo contexto do log, sem ele escrito à mão."""
 
     # Arrange
-    _ok_consulta(upstream)
+    upstream.respond("GET", GET_PATH, 200, CONSULTA_BODY, JOURNEY_HEADERS)
     upstream.fail("GET", SIMULATION_PATH, scripted)
-    caplog.set_level(logging.WARNING, logger="api_gateway.aggregator")
 
     # Act
-    response = await aggregator.aggregate("consulta.get", GET_OUTGOING)
+    with use_trace_context(new_trace_context()):
+        response = await aggregator.aggregate("consulta.get", GET_OUTGOING)
 
     # Assert
     body = json.loads(response.body)
     assert response.status_code == HTTPStatus.OK
     assert body["pagamentos"] is None
     assert body["debitos"][0]["tipo"] == "IPVA"
-    record = caplog.records[-1]
-    assert record.getMessage() == "payment_simulation_unavailable"
-    assert record.__dict__["reason"] == reason
-    assert record.__dict__["protocol_id"] == PROTOCOL_ID
+    warning = log_lines.find("payment_simulation_unavailable")
+    assert warning.fields["reason"] == reason
+    assert "protocol_id" not in warning.fields
+    assert warning.context["protocol_id"] == PROTOCOL_ID
 
 
 async def test_simulacao_que_passa_do_prazo_curto_vira_consulta_sem_opcoes(

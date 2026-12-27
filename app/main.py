@@ -59,6 +59,7 @@ def create_app(
         client = build_http_client(
             timeout=httpx.Timeout(CLIENT_SAFETY_TIMEOUT_SECONDS, connect=CONNECT_TIMEOUT_SECONDS),
             transport=http_transport,
+            propagate_protocol=True,  # every upstream is one of our internal APIs
         )
         app.state.services = build_services(client, resolved_settings)
         _logger.info("gateway_started")

@@ -16,7 +16,7 @@ from http import HTTPStatus
 from typing import Any, Final
 
 from starlette.datastructures import Headers
-from starlette.types import ASGIApp, Message, Receive, Scope, Send
+from starlette.types import ASGIApp, Receive, Scope, Send
 from vehicle_debts_common.plate import is_valid_plate
 
 from app.endpoints import (
@@ -30,9 +30,9 @@ from app.endpoints import (
     ValueKind,
 )
 from app.errors import ApiError, ErrorCode
+from app.middlewares.body import MAX_BODY_BYTES, body_too_large, read_body, replay_body
 from app.proxy import FORWARDED_REQUEST_HEADERS
 
-MAX_BODY_BYTES: Final = 16 * 1024
 JSON_MEDIA_TYPE: Final = "application/json"
 IDEMPOTENCY_KEY_HEADER: Final = "idempotency-key"
 # What an HTTP client can always put on the wire: horizontal tab and printable ASCII. Anything
@@ -74,7 +74,7 @@ class ValidationMiddleware:
 
         headers = Headers(scope=scope)
         _check_declared_size(headers, self._max_body_bytes)
-        body = await _read_body(receive, self._max_body_bytes)
+        body = await read_body(receive, self._max_body_bytes)
         if body is None:  # The client went away before sending the whole body.
             return
 
@@ -82,7 +82,7 @@ class ValidationMiddleware:
         if match is not None:
             _validate_request(match, headers, body)
 
-        await self._app(scope, _replay_body(body, receive), send)
+        await self._app(scope, replay_body(body, receive), send)
 
 
 def _check_declared_size(headers: Headers, max_body_bytes: int) -> None:
@@ -96,58 +96,7 @@ def _check_declared_size(headers: Headers, max_body_bytes: int) -> None:
         raise ApiError(_BAD_REQUEST, ErrorCode.INVALID_INPUT, "Cabeçalho Content-Length inválido.")
 
     if int(declared) > max_body_bytes:
-        raise _body_too_large(max_body_bytes)
-
-
-def _body_too_large(max_body_bytes: int) -> ApiError:
-    """Builds the error for an oversized body."""
-
-    return ApiError(
-        _BAD_REQUEST,
-        ErrorCode.BODY_TOO_LARGE,
-        f"O corpo do pedido excede o limite de {max_body_bytes // 1024} KB.",
-    )
-
-
-async def _read_body(receive: Receive, max_body_bytes: int) -> bytes | None:
-    """Reads the whole body, failing as soon as it exceeds the limit (chunked uploads too).
-
-    Returns:
-        The body bytes, or ``None`` if the client disconnected first.
-    """
-
-    chunks: list[bytes] = []
-    size = 0
-    while True:
-        message = await receive()
-        if message["type"] != "http.request":
-            return None
-
-        chunk = message.get("body", b"")
-        size += len(chunk)
-        if size > max_body_bytes:
-            raise _body_too_large(max_body_bytes)
-
-        chunks.append(chunk)
-        if not message.get("more_body", False):
-            return b"".join(chunks)
-
-
-def _replay_body(body: bytes, receive: Receive) -> Receive:
-    """Returns a ``receive`` that serves the buffered body once, then the original events."""
-
-    delivered = False
-
-    async def replay() -> Message:
-        nonlocal delivered
-        if delivered:
-            return await receive()
-
-        delivered = True
-
-        return {"type": "http.request", "body": body, "more_body": False}
-
-    return replay
+        raise body_too_large(max_body_bytes)
 
 
 def _validate_request(match: EndpointMatch, headers: Headers, body: bytes) -> None:

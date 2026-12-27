@@ -1,6 +1,7 @@
 """Shared test helpers: a scripted upstream, the gateway client and sample payloads."""
 
 import json
+import logging
 import re
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
@@ -9,6 +10,7 @@ from typing import Any, Final
 
 import httpx
 from fastapi import FastAPI
+from vehicle_debts_common.logging import get_log_context
 
 DEBTS_SEARCH_PORT: Final = 8001
 PAYMENTS_PORT: Final = 8002
@@ -17,9 +19,13 @@ GATEWAY_BASE_URL: Final = "http://gateway"
 DEFAULT_CLIENT_IP: Final = "203.0.113.10"
 FRONTEND_ORIGIN: Final = "http://localhost:5173"
 TRACE_ID_HEADER: Final = "x-trace-id"
+PROTOCOL_ID_HEADER: Final = "x-protocol-id"
 TRACEPARENT_HEADER: Final = "traceparent"
 
 PROTOCOL_ID: Final = "0b8f4d2e-6c1a-4f3e-9a7b-2d5c8e1f3a4b"
+# Trace of the journey (the one of the request that created the protocol).
+JOURNEY_TRACE_ID: Final = "4bf92f3577b34da6a3ce929d0e0e4736"
+JOURNEY_HEADERS: Final = {"X-Trace-Id": JOURNEY_TRACE_ID, "X-Protocol-Id": PROTOCOL_ID}
 ORDER_ID: Final = "7c9e6679-7425-40de-944b-e07fc1f90ae7"
 IDEMPOTENCY_KEY: Final = "3f2504e0-4f89-41d3-9a0c-0305e82c3301"
 PLATE: Final = "ABC1D23"
@@ -39,6 +45,48 @@ STANDARD_ERROR_BODY: Final = (
 )
 
 _TRACE_ID_PATTERN: Final = re.compile(r"[0-9a-f]{32}")
+
+
+@dataclass(frozen=True, slots=True)
+class LoggedLine:
+    """A log line with the context (``trace_id``, ``protocol_id``...) bound when it was written."""
+
+    logger: str
+    message: str
+    level: int
+    context: Mapping[str, Any]
+    fields: Mapping[str, Any]
+
+
+class LogCollector(logging.Handler):
+    """Collects the lines of the gateway loggers in order, with the log context of each one."""
+
+    def __init__(self) -> None:
+        super().__init__(level=logging.DEBUG)
+        self.lines: list[LoggedLine] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        """Stores the record with a snapshot of the context (it changes during the request)."""
+
+        self.lines.append(
+            LoggedLine(
+                logger=record.name,
+                message=record.getMessage(),
+                level=record.levelno,
+                context=get_log_context(),
+                fields=dict(record.__dict__),
+            )
+        )
+
+    def messages(self) -> list[str]:
+        """Returns the messages in the order they were written."""
+
+        return [line.message for line in self.lines]
+
+    def find(self, message: str) -> LoggedLine:
+        """Returns the last line with ``message``."""
+
+        return next(line for line in reversed(self.lines) if line.message == message)
 
 
 @dataclass(frozen=True, slots=True)

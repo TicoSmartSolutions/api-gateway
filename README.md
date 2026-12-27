@@ -1,6 +1,6 @@
 # api-gateway
 
-Porta única de entrada das APIs de débitos veiculares. Recebe os pedidos do site e os webhooks dos gateways de pagamento, aplica rate limit e validação, cria o `trace_id` e encaminha cada pedido à API dona. Não tem regra de negócio nem banco de dados (o Redis guarda só o contador do rate limit). Detalhes de arquitetura: [AGENTS.md](AGENTS.md).
+Porta única de entrada das APIs de débitos veiculares. Recebe os pedidos do site e os webhooks dos gateways de pagamento, aplica rate limit e validação, cria o `trace_id` da jornada e encaminha cada pedido à API dona. Não tem regra de negócio nem banco de dados (o Redis guarda só o contador do rate limit). Detalhes de arquitetura: [AGENTS.md](AGENTS.md).
 
 ## Requisitos
 
@@ -61,6 +61,19 @@ Qualquer outra rota, inclusive `/internal/*`, responde 404. Todo erro segue o fo
 ```
 
 `protocolo` só aparece quando existe. O `trace_id` também volta no cabeçalho `X-Trace-Id`.
+
+### Rastreio por jornada
+
+O `trace_id` (32 caracteres hexadecimais) é código de **depuração**; o `protocolo` é o identificador do **usuário final**. Os dois são independentes e um leva ao outro: toda linha de log ligada a um protocolo traz `trace_id` e `protocol_id`.
+
+- Uma consulta nova começa uma jornada: o `trace_id` dela vale da consulta ao pagamento e à liquidação. Quem já tem um protocolo (acompanhamento, simulação, pedido, pagamento, webhook) chega com um `trace_id` provisório. Assim que a API dona responde, o gateway entra na jornada pelos cabeçalhos internos `X-Trace-Id` e `X-Protocol-Id`, e a resposta ao cliente traz o `X-Trace-Id` da jornada (as linhas seguintes do log guardam o código provisório em `request_trace_id`). `X-Protocol-Id` nunca vai ao cliente.
+- O protocolo do caminho (`/consultas/{protocolo}`) e o do corpo do `POST /api/v1/pedidos` entram nos logs depois da validação, mesmo com a API dona fora do ar. Protocolo inválido continua dando 400, com o `trace_id` do próprio pedido.
+- `traceparent` e `X-Protocol-Id` enviados pelo cliente são ignorados.
+- Rotas sem protocolo (`gateway-cartao`, rotas inexistentes, pedidos barrados pelo rate limit ou pela validação) ficam com o `trace_id` do próprio pedido.
+
+### Logs de entrada
+
+Cada pedido gera `request_received` (método e rota modelo, sem ids nem corpo) assim que chega, antes dos logs das APIs, e `request_completed` ao terminar (status e duração). `/health` só aparece em `DEBUG`. Os pedidos barrados pelo rate limit ou pela validação também têm `request_received`.
 
 ### Junção da consulta e da simulação
 
